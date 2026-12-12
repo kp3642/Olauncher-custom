@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import android.text.InputType
 import android.text.Spannable
 import android.view.LayoutInflater
 import android.view.View
@@ -11,7 +12,9 @@ import android.view.ViewGroup
 import android.view.animation.AnimationUtils
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.widget.AppCompatEditText
 import androidx.appcompat.widget.SearchView
 import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
@@ -22,9 +25,13 @@ import app.olauncher.MainViewModel
 import app.olauncher.R
 import app.olauncher.data.AppModel
 import app.olauncher.data.Constants
+import app.olauncher.data.FolderApp
+import app.olauncher.data.HomeFolder
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentAppDrawerBinding
+import app.olauncher.helper.createDialog
 import app.olauncher.helper.deletePinnedShortcut
+import app.olauncher.helper.dpToPx
 import app.olauncher.helper.hideKeyboard
 import app.olauncher.helper.isEinkDisplay
 import app.olauncher.helper.isSystemAnimationsDisabled
@@ -46,6 +53,8 @@ class AppDrawerFragment : BaseFragment() {
 
     private var flag = Constants.FLAG_LAUNCH_APP
     private var canRename = false
+    private var folderMode = false
+    private var editingFolderId: String? = null
     private var currentAppList: List<AppModel>? = null
     private var currentPrivateSpaceApps: List<AppModel>? = null
     private var currentPrivateSpaceLocked: Boolean = true
@@ -70,6 +79,7 @@ class AppDrawerFragment : BaseFragment() {
         arguments?.let {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
             canRename = it.getBoolean(Constants.Key.RENAME, false)
+            editingFolderId = it.getString(Constants.Key.FOLDER_ID)
         }
 
         initViews()
@@ -77,13 +87,21 @@ class AppDrawerFragment : BaseFragment() {
         initAdapter()
         initObservers()
         initClickListeners()
+        if (flag == Constants.FLAG_EDIT_FOLDER_APPS) enterFolderMode(editing = true)
     }
 
     private fun initViews() {
         if (flag == Constants.FLAG_HIDDEN_APPS)
             binding.search.queryHint = getString(R.string.hidden_apps)
-        else if (flag in Constants.FLAG_SET_HOME_APP_1..Constants.FLAG_SET_CALENDAR_APP)
+        else if (flag in Constants.FLAG_SET_HOME_APP_1..Constants.FLAG_SET_CALENDAR_APP
+            || flag == Constants.FLAG_EDIT_FOLDER_APPS
+        )
             binding.search.queryHint = "Please select an app"
+        // "Folder" option sits above the app list when setting a home app
+        if (flag in Constants.FLAG_SET_HOME_APP_1..Constants.FLAG_SET_HOME_APP_8
+            || flag == Constants.FLAG_EDIT_FOLDER_APPS
+        )
+            binding.folderHeader.visibility = View.VISIBLE
         try {
             searchTextView = binding.search.findViewById(R.id.search_src_text)
             searchTextView?.gravity = prefs.appLabelAlignment
@@ -95,6 +113,7 @@ class AppDrawerFragment : BaseFragment() {
     private fun initSearch() {
         binding.search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String?): Boolean {
+                if (folderMode) return true
                 if (query?.startsWith("!") == true)
                     requireContext().openUrl(Constants.URL_DUCK_SEARCH + query.replace(" ", "%20"))
                 else if (adapter.itemCount == 0)
@@ -109,7 +128,7 @@ class AppDrawerFragment : BaseFragment() {
                     adapter.allowAutoLaunch = !isSearchComposing()
                     adapter.filter.filter(newText)
                     binding.appRename.visibility =
-                        if (canRename && newText.isNotBlank()) View.VISIBLE else View.GONE
+                        if (canRename && folderMode.not() && newText.isNotBlank()) View.VISIBLE else View.GONE
                     return true
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -308,6 +327,10 @@ class AppDrawerFragment : BaseFragment() {
     }
 
     private fun initClickListeners() {
+        binding.tvFolderOption.setOnClickListener {
+            if (folderMode.not()) enterFolderMode(editing = false)
+        }
+        binding.tvFolderDone.setOnClickListener { finishFolderSelection() }
         binding.appRename.setOnClickListener {
             val name = binding.search.query.toString().trim()
             if (name.isEmpty()) {
@@ -328,6 +351,113 @@ class AppDrawerFragment : BaseFragment() {
             }
             closeDrawer()
         }
+    }
+
+    /**
+     * Switches the list to checkbox multi-select for creating a folder
+     * (from the "Folder" option) or editing an existing folder's apps.
+     * The home slot that opened this list is left untouched.
+     */
+    private fun enterFolderMode(editing: Boolean) {
+        folderMode = true
+        adapter.selectionMode = true
+        adapter.selectionChangedListener = { updateFolderDoneText() }
+        if (editing) {
+            val folder = prefs.getHomeFolders().firstOrNull { it.id == editingFolderId }
+            folder?.apps?.forEach { adapter.selectedKeys.add(it.key) }
+        }
+        binding.folderHeader.visibility = View.VISIBLE
+        binding.tvFolderOption.text = getString(R.string.select_apps)
+        binding.tvFolderOption.isClickable = false
+        binding.tvFolderDone.visibility = View.VISIBLE
+        binding.appRename.visibility = View.GONE
+        binding.search.queryHint = getString(R.string.select_apps)
+        binding.search.hideKeyboard()
+        updateFolderDoneText()
+        adapter.refreshRows()
+    }
+
+    private fun updateFolderDoneText() {
+        val count = adapter.selectedKeys.size
+        binding.tvFolderDone.text =
+            if (count > 0) "${getString(R.string.done)} ($count)" else getString(R.string.done)
+    }
+
+    private fun selectedFolderApps(): List<FolderApp> {
+        val selected = mutableListOf<FolderApp>()
+        val seenKeys = mutableSetOf<String>()
+        for (appModel in adapter.appsList) {
+            if (appModel.appPackage.isEmpty()) continue
+            val key = adapter.selectionKeyOf(appModel)
+            if (key !in adapter.selectedKeys || !seenKeys.add(key)) continue
+            selected.add(
+                when (appModel) {
+                    is AppModel.PinnedShortcut -> FolderApp(
+                        label = appModel.appLabel,
+                        appPackage = appModel.appPackage,
+                        activityClassName = null,
+                        user = appModel.user.toString(),
+                        isShortcut = true,
+                        shortcutId = appModel.shortcutId,
+                    )
+
+                    else -> FolderApp(
+                        label = appModel.appLabel,
+                        appPackage = appModel.appPackage,
+                        activityClassName = (appModel as? AppModel.App)?.activityClassName,
+                        user = appModel.user.toString(),
+                    )
+                }
+            )
+        }
+        return selected
+    }
+
+    private fun finishFolderSelection() {
+        val selectedApps = selectedFolderApps()
+        if (selectedApps.isEmpty()) {
+            requireContext().showToast(getString(R.string.select_at_least_one_app))
+            return
+        }
+
+        if (flag == Constants.FLAG_EDIT_FOLDER_APPS) {
+            val folders = prefs.getHomeFolders()
+            folders.firstOrNull { it.id == editingFolderId }?.let { folder ->
+                folder.apps = selectedApps
+                prefs.saveHomeFolders(folders)
+            }
+            closeDrawer()
+            return
+        }
+
+        // New folder: ask for a name, defaulting to "Folder"
+        lateinit var nameEditText: AppCompatEditText
+        val dialog = requireContext().createDialog(
+            title = R.string.create_folder,
+            action = R.string.done,
+            onAction = {
+                val name = nameEditText.text.toString().trim()
+                    .ifBlank { getString(R.string.folder) }
+                val folders = prefs.getHomeFolders()
+                folders.add(HomeFolder(name = name, apps = selectedApps))
+                prefs.saveHomeFolders(folders)
+                closeDrawer()
+            },
+            content = { container ->
+                nameEditText = AppCompatEditText(container.context).apply {
+                    setTextAppearance(R.style.TextLarge)
+                    hint = getString(R.string.folder_name)
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                    maxLines = 1
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 16.dpToPx() }
+                }
+                nameEditText
+            }
+        )
+        dialog.showRespectingStatusBar()
     }
 
     private fun getRecyclerViewOnScrollListener(): RecyclerView.OnScrollListener {

@@ -8,16 +8,22 @@ import android.content.res.Configuration
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.appcompat.widget.AppCompatEditText
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.core.view.setPadding
@@ -28,9 +34,12 @@ import app.olauncher.MainViewModel
 import app.olauncher.R
 import app.olauncher.data.AppModel
 import app.olauncher.data.Constants
+import app.olauncher.data.FolderApp
+import app.olauncher.data.HomeFolder
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentHomeBinding
 import app.olauncher.helper.appUsagePermissionGranted
+import app.olauncher.helper.createDialog
 import app.olauncher.helper.dpToPx
 import app.olauncher.helper.expandNotificationDrawer
 import app.olauncher.helper.getChangedAppTheme
@@ -40,7 +49,9 @@ import app.olauncher.helper.openAlarmApp
 import app.olauncher.helper.openCalendar
 import app.olauncher.helper.openCameraApp
 import app.olauncher.helper.openDialerApp
+import app.olauncher.helper.openMessagesApp
 import app.olauncher.helper.setPlainWallpaperByTheme
+import app.olauncher.helper.showPopupMenu
 import app.olauncher.helper.showToast
 import app.olauncher.listener.OnSwipeTouchListener
 import app.olauncher.listener.ViewSwipeTouchListener
@@ -56,6 +67,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
+
+    // Enabled only while the folder overlay is showing, so back dismisses it
+    private val folderBackCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            hideFolderOverlay()
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHomeBinding.inflate(inflater, container, false)
@@ -75,6 +93,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         setHomeAlignment(prefs.homeAlignment)
         initSwipeTouchListener()
         initClickListeners()
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, folderBackCallback)
+    }
+
+    override fun onPause() {
+        hideFolderOverlay()
+        super.onPause()
     }
 
     override fun onResume() {
@@ -234,6 +258,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.setDefaultLauncher.setOnLongClickListener(this)
         binding.tvScreenTime.setOnClickListener(this)
         binding.tvScreenTime.setOnLongClickListener(this)
+        binding.callButton.setOnClickListener { openDialerApp(requireContext()) }
+        binding.messageButton.setOnClickListener { openMessagesApp(requireContext()) }
+        // Tap outside the folder card dismisses; taps on the card are consumed
+        binding.folderOverlay.setOnClickListener { hideFolderOverlay() }
+        binding.folderCard.setOnClickListener { }
 
         // These fire only on d-pad/keyboard events; touch is consumed by ViewSwipeTouchListener
         binding.homeApp1.setOnClickListener(this)
@@ -316,6 +345,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private fun populateHomeScreen(appCountUpdated: Boolean) {
         if (appCountUpdated) hideHomeApps()
         populateDateTime()
+        populateFolders()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             populateScreenTime()
@@ -423,6 +453,195 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
         textView.text = ""
         return false
+    }
+
+    private fun populateFolders() {
+        val folders = prefs.getHomeFolders()
+        binding.folderRow.removeAllViews()
+        binding.folderScroll.visibility = if (folders.isEmpty()) View.GONE else View.VISIBLE
+        for (folder in folders)
+            binding.folderRow.addView(createFolderItemView(folder))
+    }
+
+    private fun createFolderItemView(folder: HomeFolder): View {
+        val context = requireContext()
+        val itemLayout = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            minimumWidth = 72.dpToPx()
+            setPadding(12.dpToPx(), 8.dpToPx(), 12.dpToPx(), 4.dpToPx())
+            isClickable = true
+            isFocusable = true
+            isLongClickable = true
+            contentDescription = folder.name
+            val selectableBackground = android.util.TypedValue()
+            context.theme.resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, selectableBackground, true
+            )
+            setBackgroundResource(selectableBackground.resourceId)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val icon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_folder_outline)
+            layoutParams = LinearLayout.LayoutParams(28.dpToPx(), 28.dpToPx())
+        }
+        val label = TextView(context).apply {
+            setTextAppearance(R.style.TextSmall)
+            text = folder.name
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = 84.dpToPx()
+        }
+        itemLayout.addView(icon)
+        itemLayout.addView(label)
+        itemLayout.setOnClickListener { showFolderOverlay(folder) }
+        itemLayout.setOnLongClickListener {
+            showFolderOptions(itemLayout, folder)
+            true
+        }
+        return itemLayout
+    }
+
+    private fun showFolderOverlay(folder: HomeFolder) {
+        binding.folderOverlayTitle.text = folder.name
+        binding.folderAppList.removeAllViews()
+        val availableApps = folder.apps.filter { isFolderAppAvailable(it) }
+        if (availableApps.isEmpty()) {
+            binding.folderAppList.addView(TextView(requireContext()).apply {
+                setTextAppearance(R.style.TextMedium)
+                text = getString(R.string.folder_empty)
+                setPadding(0, 8.dpToPx(), 0, 8.dpToPx())
+            })
+        } else {
+            val paddingVertical =
+                resources.getDimensionPixelSize(R.dimen.home_app_padding_vertical)
+            for (app in availableApps) {
+                binding.folderAppList.addView(TextView(requireContext()).apply {
+                    setTextAppearance(R.style.TextLarge)
+                    text = app.label
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    isClickable = true
+                    isFocusable = true
+                    setPadding(0, paddingVertical, 0, paddingVertical)
+                    setOnClickListener {
+                        hideFolderOverlay()
+                        launchAppOrShortcut(
+                            appName = app.label,
+                            packageName = app.appPackage,
+                            activityClassName = app.activityClassName,
+                            shortcutId = app.shortcutId,
+                            isShortcut = app.isShortcut,
+                            userString = app.user
+                        )
+                    }
+                })
+            }
+        }
+        binding.folderOverlay.visibility = View.VISIBLE
+        folderBackCallback.isEnabled = true
+    }
+
+    private fun hideFolderOverlay() {
+        folderBackCallback.isEnabled = false
+        _binding?.folderOverlay?.visibility = View.GONE
+    }
+
+    private fun isFolderAppAvailable(app: FolderApp): Boolean {
+        if (app.isShortcut) {
+            return try {
+                val launcherApps =
+                    requireContext().getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                val query = LauncherApps.ShortcutQuery().apply {
+                    setPackage(app.appPackage)
+                    setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+                }
+                val userHandle = getUserHandleFromString(requireContext(), app.user)
+                launcherApps.getShortcuts(query, userHandle)?.any { it.id == app.shortcutId } == true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                false
+            }
+        }
+        return isPackageInstalled(requireContext(), app.appPackage, app.user)
+    }
+
+    private fun showFolderOptions(anchor: View, folder: HomeFolder) {
+        anchor.showPopupMenu(R.menu.folder_options) { item ->
+            when (item.itemId) {
+                R.id.folderRename -> renameFolder(folder)
+                R.id.folderEditApps -> editFolderApps(folder)
+                R.id.folderDelete -> deleteFolder(folder)
+            }
+        }
+    }
+
+    private fun renameFolder(folder: HomeFolder) {
+        lateinit var nameEditText: AppCompatEditText
+        val dialog = requireContext().createDialog(
+            title = R.string.rename,
+            action = R.string.done,
+            onAction = {
+                val name = nameEditText.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    val folders = prefs.getHomeFolders()
+                    folders.firstOrNull { it.id == folder.id }?.let {
+                        it.name = name
+                        prefs.saveHomeFolders(folders)
+                    }
+                    populateFolders()
+                }
+            },
+            content = { container ->
+                nameEditText = AppCompatEditText(container.context).apply {
+                    setTextAppearance(R.style.TextLarge)
+                    hint = getString(R.string.folder_name)
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                    maxLines = 1
+                    setText(folder.name)
+                    setSelectAllOnFocus(true)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 16.dpToPx() }
+                }
+                nameEditText
+            }
+        )
+        dialog.showRespectingStatusBar()
+    }
+
+    private fun editFolderApps(folder: HomeFolder) {
+        viewModel.getAppList(true)
+        val args = bundleOf(
+            Constants.Key.FLAG to Constants.FLAG_EDIT_FOLDER_APPS,
+            Constants.Key.FOLDER_ID to folder.id
+        )
+        try {
+            findNavController().navigate(R.id.action_mainFragment_to_appListFragment, args)
+        } catch (e: Exception) {
+            findNavController().navigate(R.id.appListFragment, args)
+            e.printStackTrace()
+        }
+    }
+
+    private fun deleteFolder(folder: HomeFolder) {
+        val dialog = requireContext().createDialog(
+            title = R.string.delete_folder,
+            action = R.string.delete_folder,
+            message = R.string.delete_folder_message,
+            onAction = {
+                val folders = prefs.getHomeFolders()
+                folders.removeAll { it.id == folder.id }
+                prefs.saveHomeFolders(folders)
+                populateFolders()
+            }
+        )
+        dialog.showRespectingStatusBar()
     }
 
     private fun hideHomeApps() {

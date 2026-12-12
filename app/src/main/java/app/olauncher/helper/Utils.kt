@@ -491,6 +491,22 @@ fun openDialerApp(context: Context) {
         context.startActivity(sendIntent)
     } catch (e: Exception) {
         e.printStackTrace()
+        context.showToast(context.getString(R.string.unable_to_open_app))
+    }
+}
+
+fun openMessagesApp(context: Context) {
+    try {
+        val intent = Intent(Intent.ACTION_MAIN)
+        intent.addCategory(Intent.CATEGORY_APP_MESSAGING)
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("sms:")))
+        } catch (e: Exception) {
+            e.printStackTrace()
+            context.showToast(context.getString(R.string.unable_to_open_app))
+        }
     }
 }
 

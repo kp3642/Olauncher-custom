@@ -180,4 +180,16 @@
     <string name="invalid_shortcut">Invalid shortcut</string>
     <string name="shortcut_not_found">Shortcut not found</string>
     <string name="unable_to_open_shortcut">Unable to open shortcut</string>
+    <string name="folder">Folder</string>
+    <string name="create_folder">Create folder</string>
+    <string name="folder_name">Folder name</string>
+    <string name="select_apps">Select apps</string>
+    <string name="done">Done</string>
+    <string name="edit_apps">Edit apps</string>
+    <string name="delete_folder">Delete folder</string>
+    <string name="delete_folder_message">Delete this folder? The apps inside will not be removed from your phone.</string>
+    <string name="folder_empty">No apps in this folder</string>
+    <string name="select_at_least_one_app">Select at least one app</string>
+    <string name="phone">Phone</string>
+    <string name="messages">Messages</string>
 </resources>

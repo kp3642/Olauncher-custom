@@ -51,6 +51,44 @@
 
     </LinearLayout>
 
+    <!-- Folder option (set-home-app mode) / selection header (folder mode) -->
+    <LinearLayout
+        android:id="@+id/folderHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvFolderOption"
+            style="@style/TextLarge"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:drawablePadding="10dp"
+            android:focusable="true"
+            android:maxLines="1"
+            android:paddingHorizontal="24dp"
+            android:paddingVertical="@dimen/app_padding_vertical"
+            android:text="@string/folder"
+            app:drawableStartCompat="@drawable/ic_folder_outline" />
+
+        <TextView
+            android:id="@+id/tvFolderDone"
+            style="@style/TextSmallBold"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:focusable="true"
+            android:paddingHorizontal="20dp"
+            android:paddingVertical="@dimen/app_padding_vertical"
+            android:text="@string/done"
+            android:textAllCaps="true"
+            android:visibility="gone" />
+    </LinearLayout>
+
     <Space
         android:layout_width="match_parent"
         android:layout_height="0dp"

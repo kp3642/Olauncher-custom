@@ -16,6 +16,16 @@
         android:paddingVertical="@dimen/app_padding_vertical"
         android:text="@string/app" />
 
+    <CheckBox
+        android:id="@+id/appCheckBox"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="16dp"
+        android:focusable="false"
+        android:visibility="gone"
+        app:buttonTint="?attr/primaryColor" />
+
     <ImageView
         android:id="@+id/otherProfileIndicator"
         android:layout_width="5dp"

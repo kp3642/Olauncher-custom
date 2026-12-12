@@ -40,6 +40,7 @@ class Prefs(context: Context) {
     private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
     private val HIDE_SET_DEFAULT_LAUNCHER = "HIDE_SET_DEFAULT_LAUNCHER"
     private val SCREEN_TIME_LAST_UPDATED = "SCREEN_TIME_LAST_UPDATED"
+    private val HOME_FOLDERS = "HOME_FOLDERS"
     private val LAUNCHER_RESTART_TIMESTAMP = "LAUNCHER_RECREATE_TIMESTAMP"
     private val SHOWN_ON_DAY_OF_YEAR = "SHOWN_ON_DAY_OF_YEAR"
     // Home button for recents feature disabled
@@ -644,4 +645,10 @@ class Prefs(context: Context) {
     fun getAppRenameLabel(appPackage: String): String = prefs.getString(appPackage, "").toString()
 
     fun setAppRenameLabel(appPackage: String, renameLabel: String) = prefs.edit { putString(appPackage, renameLabel) }
+
+    fun getHomeFolders(): MutableList<HomeFolder> =
+        homeFoldersFromJson(prefs.getString(HOME_FOLDERS, "").toString())
+
+    fun saveHomeFolders(folders: List<HomeFolder>) =
+        prefs.edit { putString(HOME_FOLDERS, folders.toJson()).apply() }
 }

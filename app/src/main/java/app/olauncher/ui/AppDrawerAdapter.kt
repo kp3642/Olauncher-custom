@@ -18,9 +18,11 @@ import androidx.recyclerview.widget.RecyclerView
 import app.olauncher.R
 import app.olauncher.data.AppModel
 import app.olauncher.data.Constants
+import app.olauncher.data.folderAppKey
 import app.olauncher.databinding.AdapterAppDrawerBinding
 import app.olauncher.databinding.AdapterPrivateSpaceHeaderBinding
 import app.olauncher.helper.appLabelMatches
+import app.olauncher.helper.dpToPx
 import app.olauncher.helper.hideKeyboard
 import app.olauncher.helper.isSystemApp
 import app.olauncher.helper.showKeyboard
@@ -68,6 +70,17 @@ class AppDrawerAdapter(
 
     var appsList: MutableList<AppModel> = mutableListOf()
     var appFilteredList: MutableList<AppModel> = mutableListOf()
+
+    // Folder creation/editing: rows show checkboxes and taps toggle selection
+    var selectionMode: Boolean = false
+    val selectedKeys: MutableSet<String> = mutableSetOf()
+    var selectionChangedListener: (() -> Unit)? = null
+
+    fun selectionKeyOf(appModel: AppModel): String = folderAppKey(
+        appModel.appPackage,
+        appModel.user.toString(),
+        (appModel as? AppModel.PinnedShortcut)?.shortcutId ?: ""
+    )
 
     override fun getItemViewType(position: Int): Int {
         return when (appFilteredList.getOrNull(position)) {
@@ -118,7 +131,14 @@ class AppDrawerAdapter(
                     appDeleteListener,
                     appInfoListener,
                     appHideListener,
-                    appRenameListener
+                    appRenameListener,
+                    selectionMode,
+                    selectionKeyOf(appModel) in selectedKeys,
+                    onToggleSelection = { model ->
+                        val key = selectionKeyOf(model)
+                        if (!selectedKeys.remove(key)) selectedKeys.add(key)
+                        selectionChangedListener?.invoke()
+                    }
                 )
             }
         } catch (e: Exception) {
@@ -196,6 +216,10 @@ class AppDrawerAdapter(
         submitList(appsList)
     }
 
+    fun refreshRows() {
+        if (itemCount > 0) notifyItemRangeChanged(0, itemCount)
+    }
+
     fun launchFirstInList() {
         val first = appFilteredList.firstOrNull { it !is AppModel.PrivateSpaceHeader && it.appPackage.isNotEmpty() }
         if (first != null) appClickListener(first)
@@ -229,6 +253,9 @@ class AppDrawerAdapter(
             appInfoListener: (AppModel) -> Unit,
             appHideListener: (AppModel, Int) -> Unit,
             appRenameListener: (AppModel, String) -> Unit,
+            selectionMode: Boolean = false,
+            isSelected: Boolean = false,
+            onToggleSelection: (AppModel) -> Unit = {},
         ) = with(binding) {
             appHideLayout.visibility = View.GONE
             renameLayout.visibility = View.GONE
@@ -242,9 +269,29 @@ class AppDrawerAdapter(
             appTitle.gravity = appLabelGravity
             otherProfileIndicator.isVisible = appModel.user != myUserHandle
 
-            appTitle.setOnClickListener { clickListener(appModel) }
+            val selectable = selectionMode && appModel.appPackage.isNotEmpty()
+            appCheckBox.visibility = if (selectable) View.VISIBLE else View.GONE
+            appCheckBox.isChecked = selectable && isSelected
+            val paddingVertical = root.resources.getDimensionPixelSize(R.dimen.app_padding_vertical)
+            appTitle.setPaddingRelative(
+                24.dpToPx(), paddingVertical,
+                if (selectable) 60.dpToPx() else 24.dpToPx(), paddingVertical
+            )
+
+            if (selectable) {
+                appTitle.setOnClickListener {
+                    onToggleSelection(appModel)
+                    appCheckBox.isChecked = appCheckBox.isChecked.not()
+                }
+                // CheckBox flips its own state before this listener runs
+                appCheckBox.setOnClickListener { onToggleSelection(appModel) }
+            } else {
+                appTitle.setOnClickListener { clickListener(appModel) }
+                appCheckBox.setOnClickListener(null)
+            }
 
             appTitle.setOnLongClickListener {
+                if (selectionMode) return@setOnLongClickListener true
                 if (appModel.appPackage.isNotEmpty()) {
                     appDelete.alpha = when (
                         appModel is AppModel.PinnedShortcut || !root.context.isSystemApp(appModel.appPackage, appModel.user)
