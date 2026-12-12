@@ -41,6 +41,8 @@ class Prefs(context: Context) {
     private val HIDE_SET_DEFAULT_LAUNCHER = "HIDE_SET_DEFAULT_LAUNCHER"
     private val SCREEN_TIME_LAST_UPDATED = "SCREEN_TIME_LAST_UPDATED"
     private val HOME_FOLDERS = "HOME_FOLDERS"
+    private val ICON_SIZE = "ICON_SIZE"
+    private val ICON_COLOR = "ICON_COLOR"
     private val LAUNCHER_RESTART_TIMESTAMP = "LAUNCHER_RECREATE_TIMESTAMP"
     private val SHOWN_ON_DAY_OF_YEAR = "SHOWN_ON_DAY_OF_YEAR"
     // Home button for recents feature disabled
@@ -651,4 +653,12 @@ class Prefs(context: Context) {
 
     fun saveHomeFolders(folders: List<HomeFolder>) =
         prefs.edit { putString(HOME_FOLDERS, folders.toJson()).apply() }
+
+    var iconSize: Int
+        get() = prefs.getInt(ICON_SIZE, Constants.IconSize.SMALL)
+        set(value) = prefs.edit { putInt(ICON_SIZE, value).apply() }
+
+    var iconColor: Int
+        get() = prefs.getInt(ICON_COLOR, Constants.IconColor.WHITE)
+        set(value) = prefs.edit { putInt(ICON_COLOR, value).apply() }
 }

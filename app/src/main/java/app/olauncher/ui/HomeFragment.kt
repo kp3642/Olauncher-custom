@@ -4,15 +4,20 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
@@ -58,6 +63,7 @@ import app.olauncher.listener.ViewSwipeTouchListener
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListener {
 
@@ -74,6 +80,17 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             hideFolderOverlay()
         }
     }
+
+    // Folder drag-to-reorder state (long-press a folder, then drag sideways)
+    private var folderDragView: View? = null
+    private var folderDragFolder: HomeFolder? = null
+    private var folderDragStartRawX = 0f
+    private var folderDragStartRawY = 0f
+    private var folderDragScrollAdjust = 0f
+    private var folderLongPressActive = false
+    private var folderDragging = false
+    private var folderDragTargetIndex = -1
+    private var folderLongPressRunnable: Runnable? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHomeBinding.inflate(inflater, container, false)
@@ -97,6 +114,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     override fun onPause() {
+        cancelFolderDrag()
         hideFolderOverlay()
         super.onPause()
     }
@@ -345,6 +363,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private fun populateHomeScreen(appCountUpdated: Boolean) {
         if (appCountUpdated) hideHomeApps()
         populateDateTime()
+        applyIconSettings()
         populateFolders()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
@@ -455,6 +474,48 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         return false
     }
 
+    // Icon size (Small = original 28dp) for folder, phone and message icons
+    private fun iconSizeDp(): Int = when (prefs.iconSize) {
+        Constants.IconSize.MEDIUM -> 36
+        Constants.IconSize.LARGE -> 44
+        else -> 28
+    }
+
+    private fun iconTintColor(): Int =
+        if (prefs.iconColor == Constants.IconColor.BLACK) Color.BLACK else Color.WHITE
+
+    private fun applyIconSettings() {
+        val iconDp = iconSizeDp()
+        val boxPx = (iconDp + 28).dpToPx() // icon + 14dp padding each side
+        val tint = ColorStateList.valueOf(iconTintColor())
+
+        binding.callMessageRow.layoutParams = binding.callMessageRow.layoutParams.apply {
+            height = boxPx
+        }
+        for (button in listOf(binding.callButton, binding.messageButton)) {
+            button.layoutParams = button.layoutParams.apply {
+                width = boxPx
+                height = boxPx
+            }
+            button.imageTintList = tint
+        }
+
+        // Keep bottom-aligned home apps clear of the taller bottom bar
+        if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            val bottomPaddingDp = when (prefs.iconSize) {
+                Constants.IconSize.LARGE -> 176
+                Constants.IconSize.MEDIUM -> 158
+                else -> 140
+            }
+            binding.homeAppsLayout.setPadding(
+                binding.homeAppsLayout.paddingLeft,
+                binding.homeAppsLayout.paddingTop,
+                binding.homeAppsLayout.paddingRight,
+                bottomPaddingDp.dpToPx()
+            )
+        }
+    }
+
     private fun populateFolders() {
         val folders = prefs.getHomeFolders()
         binding.folderRow.removeAllViews()
@@ -465,10 +526,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     private fun createFolderItemView(folder: HomeFolder): View {
         val context = requireContext()
+        val iconDp = iconSizeDp()
         val itemLayout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            minimumWidth = 72.dpToPx()
+            minimumWidth = (iconDp + 44).dpToPx()
             setPadding(12.dpToPx(), 8.dpToPx(), 12.dpToPx(), 4.dpToPx())
             isClickable = true
             isFocusable = true
@@ -486,7 +548,8 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
         val icon = ImageView(context).apply {
             setImageResource(R.drawable.ic_folder_outline)
-            layoutParams = LinearLayout.LayoutParams(28.dpToPx(), 28.dpToPx())
+            imageTintList = ColorStateList.valueOf(iconTintColor())
+            layoutParams = LinearLayout.LayoutParams(iconDp.dpToPx(), iconDp.dpToPx())
         }
         val label = TextView(context).apply {
             setTextAppearance(R.style.TextSmall)
@@ -494,16 +557,206 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = 84.dpToPx()
+            maxWidth = (iconDp + 56).dpToPx()
+            val labelScale = when (prefs.iconSize) {
+                Constants.IconSize.MEDIUM -> 1.15f
+                Constants.IconSize.LARGE -> 1.3f
+                else -> 1f
+            }
+            if (labelScale != 1f)
+                setTextSize(
+                    android.util.TypedValue.COMPLEX_UNIT_PX,
+                    resources.getDimension(R.dimen.text_small) * labelScale
+                )
         }
         itemLayout.addView(icon)
         itemLayout.addView(label)
+        // Touch handles tap (open), long-press (options) and long-press + drag (reorder).
+        // Click/long-click listeners stay for keyboard and accessibility activation.
+        itemLayout.setOnTouchListener { view, event -> handleFolderTouch(view, folder, event) }
         itemLayout.setOnClickListener { showFolderOverlay(folder) }
         itemLayout.setOnLongClickListener {
             showFolderOptions(itemLayout, folder)
             true
         }
         return itemLayout
+    }
+
+    private fun handleFolderTouch(view: View, folder: HomeFolder, event: MotionEvent): Boolean {
+        val touchSlop = ViewConfiguration.get(requireContext()).scaledTouchSlop
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                folderDragView = view
+                folderDragFolder = folder
+                folderDragStartRawX = event.rawX
+                folderDragStartRawY = event.rawY
+                folderDragScrollAdjust = 0f
+                folderLongPressActive = false
+                folderDragging = false
+                folderDragTargetIndex = binding.folderRow.indexOfChild(view)
+                view.isPressed = true
+                val longPressRunnable = Runnable {
+                    if (folderDragView == view && view.isAttachedToWindow) {
+                        folderLongPressActive = true
+                        // Stop the folder row (and home gestures) from stealing the drag
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        view.elevation = 8.dpToPx().toFloat()
+                        view.animate().scaleX(1.15f).scaleY(1.15f).alpha(0.85f)
+                            .setDuration(120).start()
+                    }
+                }
+                folderLongPressRunnable = longPressRunnable
+                view.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.rawX - folderDragStartRawX
+                val dy = event.rawY - folderDragStartRawY
+                if (!folderLongPressActive) {
+                    // Moved too far for a long-press; let row scrolling take over
+                    if (abs(dx) > touchSlop || abs(dy) > touchSlop)
+                        cancelPendingFolderLongPress(view)
+                } else {
+                    if (!folderDragging && abs(dx) > touchSlop) folderDragging = true
+                    if (folderDragging) updateFolderDrag(view, dx, event.rawX)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                cancelPendingFolderLongPress(view)
+                view.isPressed = false
+                when {
+                    folderDragging -> finishFolderDrag(view, commit = true)
+                    folderLongPressActive -> {
+                        resetFolderDragVisuals(view)
+                        showFolderOptions(view, folder)
+                    }
+
+                    abs(event.rawX - folderDragStartRawX) <= touchSlop &&
+                            abs(event.rawY - folderDragStartRawY) <= touchSlop ->
+                        showFolderOverlay(folder)
+                }
+                clearFolderDragState()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                cancelPendingFolderLongPress(view)
+                view.isPressed = false
+                if (folderDragging || folderLongPressActive) {
+                    resetFolderDragVisuals(view)
+                    populateFolders()
+                }
+                clearFolderDragState()
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun updateFolderDrag(view: View, dx: Float, rawX: Float) {
+        val row = binding.folderRow
+        val scroll = binding.folderScroll
+
+        // Auto-scroll the row when dragging against either edge
+        val edgePx = 48.dpToPx()
+        val scrollLocation = IntArray(2)
+        scroll.getLocationOnScreen(scrollLocation)
+        val maxScrollX = (row.width - scroll.width).coerceAtLeast(0)
+        if (rawX < scrollLocation[0] + edgePx && scroll.scrollX > 0) {
+            val amount = minOf(16.dpToPx(), scroll.scrollX)
+            scroll.scrollBy(-amount, 0)
+            folderDragScrollAdjust -= amount
+        } else if (rawX > scrollLocation[0] + scroll.width - edgePx && scroll.scrollX < maxScrollX) {
+            val amount = minOf(16.dpToPx(), maxScrollX - scroll.scrollX)
+            scroll.scrollBy(amount, 0)
+            folderDragScrollAdjust += amount
+        }
+
+        val translationX = (dx + folderDragScrollAdjust)
+            .coerceIn(-view.left.toFloat(), (row.width - view.right).toFloat())
+        view.translationX = translationX
+
+        // Insertion index = how many sibling centers the dragged center has passed
+        val draggedCenterX = view.left + translationX + view.width / 2f
+        var targetIndex = 0
+        for (i in 0 until row.childCount) {
+            val child = row.getChildAt(i)
+            if (child == view) continue
+            if (draggedCenterX > child.left + child.width / 2f) targetIndex++
+        }
+        folderDragTargetIndex = targetIndex
+
+        // Shift siblings aside to show where the folder will land
+        val fromIndex = row.indexOfChild(view)
+        for (i in 0 until row.childCount) {
+            val child = row.getChildAt(i)
+            if (child == view) continue
+            val shift = when {
+                fromIndex < targetIndex && i in (fromIndex + 1)..targetIndex -> -view.width.toFloat()
+                fromIndex > targetIndex && i in targetIndex until fromIndex -> view.width.toFloat()
+                else -> 0f
+            }
+            if (child.translationX != shift)
+                child.animate().translationX(shift).setDuration(150).start()
+        }
+    }
+
+    private fun finishFolderDrag(view: View, commit: Boolean) {
+        val fromIndex = binding.folderRow.indexOfChild(view)
+        val targetIndex = folderDragTargetIndex
+        val draggedFolderId = folderDragFolder?.id
+        resetFolderDragVisuals(view)
+        if (commit && draggedFolderId != null && targetIndex != fromIndex &&
+            targetIndex in 0 until binding.folderRow.childCount
+        ) {
+            val folders = prefs.getHomeFolders()
+            val folder = folders.firstOrNull { it.id == draggedFolderId }
+            if (folder != null) {
+                folders.remove(folder)
+                folders.add(targetIndex.coerceIn(0, folders.size), folder)
+                prefs.saveHomeFolders(folders)
+            }
+        }
+        // Rebuild the row so order and translations are clean
+        populateFolders()
+    }
+
+    private fun resetFolderDragVisuals(view: View) {
+        view.animate().cancel()
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.alpha = 1f
+        view.elevation = 0f
+        view.translationX = 0f
+    }
+
+    private fun cancelPendingFolderLongPress(view: View) {
+        folderLongPressRunnable?.let { view.removeCallbacks(it) }
+        folderLongPressRunnable = null
+    }
+
+    private fun clearFolderDragState() {
+        folderDragView = null
+        folderDragFolder = null
+        folderLongPressActive = false
+        folderDragging = false
+        folderDragTargetIndex = -1
+        folderDragScrollAdjust = 0f
+    }
+
+    private fun cancelFolderDrag() {
+        val view = folderDragView ?: return
+        cancelPendingFolderLongPress(view)
+        view.isPressed = false
+        if (folderDragging || folderLongPressActive) {
+            resetFolderDragVisuals(view)
+            if (_binding != null) populateFolders()
+        }
+        clearFolderDragState()
     }
 
     private fun showFolderOverlay(folder: HomeFolder) {
@@ -940,6 +1193,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     override fun onDestroyView() {
+        cancelFolderDrag()
         super.onDestroyView()
         _binding = null
     }

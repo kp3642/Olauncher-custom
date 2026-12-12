@@ -47,6 +47,19 @@ object Constants {
         const val HIDE = 101
     }
 
+    // Size of folder / phone / message icons on the home screen
+    object IconSize {
+        const val SMALL = 0
+        const val MEDIUM = 1
+        const val LARGE = 2
+    }
+
+    // Color of folder / phone / message icons on the home screen
+    object IconColor {
+        const val BLACK = 0
+        const val WHITE = 1
+    }
+
     val CLOCK_APP_PACKAGES = arrayOf(
         "com.google.android.deskclock", //Google Clock
         "com.sec.android.app.clockpackage", //Samsung Clock

@@ -89,6 +89,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         populateTextSize()
         populateBoldFont()
         populateAlignment()
+        populateIconSettings()
         populateStatusBar()
         populateDateTime()
         populateSwipeApps()
@@ -115,6 +116,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             R.id.dailyWallpaperUrl -> requireContext().openUrl(prefs.dailyWallpaperUrl)
             R.id.dailyWallpaper -> toggleDailyWallpaperUpdate()
             R.id.alignment -> showAlignmentMenu(view)
+            R.id.iconSize -> showIconSizeMenu(view)
+            R.id.iconColor -> showIconColorMenu(view)
             R.id.statusBar -> toggleStatusBar()
             R.id.dateTime -> showDateTimeMenu(view)
             R.id.appThemeText -> showAppThemeMenu(view, showSystem = false)
@@ -184,6 +187,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.dailyWallpaperUrl.setOnClickListener(this)
         binding.dailyWallpaper.setOnClickListener(this)
         binding.alignment.setOnClickListener(this)
+        binding.iconSize.setOnClickListener(this)
+        binding.iconColor.setOnClickListener(this)
         binding.statusBar.setOnClickListener(this)
         binding.dateTime.setOnClickListener(this)
         binding.swipeLeftApp.setOnClickListener(this)
@@ -262,6 +267,48 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                 R.id.alignmentBottom -> updateHomeBottomAlignment()
             }
         }
+    }
+
+    private fun showIconSizeMenu(anchor: View) {
+        anchor.showPopupMenu(R.menu.icon_size) { item ->
+            when (item.itemId) {
+                R.id.iconSizeSmall -> updateIconSize(Constants.IconSize.SMALL)
+                R.id.iconSizeMedium -> updateIconSize(Constants.IconSize.MEDIUM)
+                R.id.iconSizeLarge -> updateIconSize(Constants.IconSize.LARGE)
+            }
+        }
+    }
+
+    private fun showIconColorMenu(anchor: View) {
+        anchor.showPopupMenu(R.menu.icon_color) { item ->
+            when (item.itemId) {
+                R.id.iconColorWhite -> updateIconColor(Constants.IconColor.WHITE)
+                R.id.iconColorBlack -> updateIconColor(Constants.IconColor.BLACK)
+            }
+        }
+    }
+
+    private fun updateIconSize(iconSize: Int) {
+        prefs.iconSize = iconSize
+        populateIconSettings()
+    }
+
+    private fun updateIconColor(iconColor: Int) {
+        prefs.iconColor = iconColor
+        populateIconSettings()
+    }
+
+    private fun populateIconSettings() {
+        binding.iconSize.text = getString(
+            when (prefs.iconSize) {
+                Constants.IconSize.MEDIUM -> R.string.medium
+                Constants.IconSize.LARGE -> R.string.large
+                else -> R.string.small
+            }
+        )
+        binding.iconColor.text = getString(
+            if (prefs.iconColor == Constants.IconColor.BLACK) R.string.black else R.string.white
+        )
     }
 
     // "System" stays hidden unless the row is long pressed

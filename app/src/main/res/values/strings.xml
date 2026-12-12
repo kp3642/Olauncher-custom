@@ -192,4 +192,9 @@
     <string name="select_at_least_one_app">Select at least one app</string>
     <string name="phone">Phone</string>
     <string name="messages">Messages</string>
+    <string name="icon_size">Icon size</string>
+    <string name="icon_color">Icon color</string>
+    <string name="small">Small</string>
+    <string name="medium">Medium</string>
+    <string name="large">Large</string>
 </resources>
