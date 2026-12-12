@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -41,6 +40,11 @@ import app.olauncher.data.AppModel
 import app.olauncher.data.Constants
 import app.olauncher.data.FolderApp
 import app.olauncher.data.HomeFolder
+import app.olauncher.data.folderDragTargetIndex
+import app.olauncher.data.iconColorArgbFor
+import app.olauncher.data.iconSizeDpFor
+import app.olauncher.data.moveItem
+import app.olauncher.data.shouldStartFolderDrag
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentHomeBinding
 import app.olauncher.helper.appUsagePermissionGranted
@@ -461,14 +465,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     // Icon size (Small = original 28dp) for folder, phone and message icons
-    private fun iconSizeDp(): Int = when (prefs.iconSize) {
-        Constants.IconSize.MEDIUM -> 36
-        Constants.IconSize.LARGE -> 44
-        else -> 28
-    }
+    private fun iconSizeDp(): Int = iconSizeDpFor(prefs.iconSize)
 
-    private fun iconTintColor(): Int =
-        if (prefs.iconColor == Constants.IconColor.BLACK) Color.BLACK else Color.WHITE
+    private fun iconTintColor(): Int = iconColorArgbFor(prefs.iconColor)
 
     private fun applyIconSettings() {
         val iconDp = iconSizeDp()
@@ -616,8 +615,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                     if (abs(dx) > touchSlop) folderDragMoved = true
                     // With a single folder there is nothing to reorder:
                     // dragging it is a harmless no-op (no translation, no menu)
-                    if (!folderDragging && folderDragMoved &&
-                        ((view.parent as? ViewGroup)?.childCount ?: 0) > 1
+                    if (!folderDragging && shouldStartFolderDrag(
+                            childCount = (view.parent as? ViewGroup)?.childCount ?: 0,
+                            movedBeyondTouchSlop = folderDragMoved
+                        )
                     ) folderDragging = true
                     if (folderDragging) updateFolderDrag(view, dx, event.rawX)
                 }
@@ -691,13 +692,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
         // Insertion index = how many sibling centers the dragged center has passed
         val draggedCenterX = view.left + translationX + view.width / 2f
-        var targetIndex = 0
-        for (i in 0 until row.childCount) {
-            val child = row.getChildAt(i)
-            if (child == view) continue
-            if (draggedCenterX > child.left + child.width / 2f) targetIndex++
-        }
-        folderDragTargetIndex = targetIndex.coerceIn(0, row.childCount - 1)
+        val siblingCentersX = (0 until row.childCount)
+            .map { row.getChildAt(it) }
+            .filter { it != view }
+            .map { it.left + it.width / 2f }
+        val targetIndex = folderDragTargetIndex(draggedCenterX, siblingCentersX, row.childCount)
+        folderDragTargetIndex = targetIndex
 
         // Shift siblings aside to show where the folder will land
         val fromIndex = row.indexOfChild(view)
@@ -723,12 +723,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             targetIndex in 0 until binding.folderRow.childCount
         ) {
             val folders = prefs.getHomeFolders()
-            val folder = folders.firstOrNull { it.id == draggedFolderId }
-            if (folder != null) {
-                folders.remove(folder)
-                folders.add(targetIndex.coerceIn(0, folders.size), folder)
+            val folderIndex = folders.indexOfFirst { it.id == draggedFolderId }
+            if (folderIndex >= 0 && folders.moveItem(folderIndex, targetIndex))
                 prefs.saveHomeFolders(folders)
-            }
         }
         // Rebuild the row so order and translations are clean.
         // Deferred: removing the touch target during ACTION_UP dispatch

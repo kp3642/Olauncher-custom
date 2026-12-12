@@ -69,4 +69,11 @@ dependencies {
     implementation libs.material
 
     testImplementation libs.junit
+    // Real org.json on the JVM so folder storage tests can run as unit tests
+    testImplementation libs.org.json
+
+    androidTestImplementation libs.androidx.test.ext.junit
+    androidTestImplementation libs.espresso.core
+    androidTestImplementation libs.androidx.test.runner
+    androidTestImplementation libs.androidx.test.rules
 }
