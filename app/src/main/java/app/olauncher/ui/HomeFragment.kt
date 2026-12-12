@@ -89,6 +89,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private var folderDragScrollAdjust = 0f
     private var folderLongPressActive = false
     private var folderDragging = false
+    private var folderDragMoved = false
     private var folderDragTargetIndex = -1
     private var folderLongPressRunnable: Runnable? = null
 
@@ -134,7 +135,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             // R.id.recents -> {}
             R.id.clock -> openClockApp()
             R.id.date -> openCalendarApp()
-            R.id.setDefaultLauncher -> viewModel.resetLauncherLiveData.call()
             R.id.tvScreenTime -> openScreenTimeDigitalWellbeing()
 
             else -> {
@@ -203,23 +203,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 prefs.screenTimeAppUser = ""
             }
 
-            R.id.setDefaultLauncher -> {
-                prefs.hideSetDefaultLauncher = true
-                binding.setDefaultLauncher.visibility = View.GONE
-                if (viewModel.isOlauncherDefault.value != true) {
-                    requireContext().showToast(R.string.set_as_default_launcher)
-                    findNavController().navigate(R.id.action_mainFragment_to_settingsFragment)
-                }
-            }
         }
         return true
     }
 
     private fun initObservers() {
-        if (prefs.firstSettingsOpen) {
-            binding.firstRunTips.visibility = View.VISIBLE
-            binding.setDefaultLauncher.visibility = View.GONE
-        } else binding.firstRunTips.visibility = View.GONE
+        binding.firstRunTips.visibility =
+            if (prefs.firstSettingsOpen) View.VISIBLE else View.GONE
 
         viewModel.refreshHome.observe(viewLifecycleOwner) {
             populateHomeScreen(it)
@@ -233,8 +223,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 prefs.homeBottomAlignment = false
                 setHomeAlignment()
             }
-            if (binding.firstRunTips.isVisible) return@Observer
-            binding.setDefaultLauncher.isVisible = it.not() && prefs.hideSetDefaultLauncher.not()
         })
         viewModel.homeAppAlignment.observe(viewLifecycleOwner) {
             setHomeAlignment(it)
@@ -272,8 +260,6 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.date.setOnClickListener(this)
         binding.clock.setOnLongClickListener(this)
         binding.date.setOnLongClickListener(this)
-        binding.setDefaultLauncher.setOnClickListener(this)
-        binding.setDefaultLauncher.setOnLongClickListener(this)
         binding.tvScreenTime.setOnClickListener(this)
         binding.tvScreenTime.setOnLongClickListener(this)
         binding.callButton.setOnClickListener { openDialerApp(requireContext()) }
@@ -517,7 +503,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun populateFolders() {
+        if (_binding == null || !isAdded) return
         val folders = prefs.getHomeFolders()
+        for (i in 0 until binding.folderRow.childCount)
+            binding.folderRow.getChildAt(i).animate().cancel()
         binding.folderRow.removeAllViews()
         binding.folderScroll.visibility = if (folders.isEmpty()) View.GONE else View.VISIBLE
         for (folder in folders)
@@ -525,13 +514,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun createFolderItemView(folder: HomeFolder): View {
-        val context = requireContext()
+        val context = binding.root.context
         val iconDp = iconSizeDp()
         val itemLayout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             minimumWidth = (iconDp + 44).dpToPx()
-            setPadding(12.dpToPx(), 8.dpToPx(), 12.dpToPx(), 4.dpToPx())
+            setPadding(8.dpToPx(), 8.dpToPx(), 8.dpToPx(), 4.dpToPx())
             isClickable = true
             isFocusable = true
             isLongClickable = true
@@ -557,7 +546,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (iconDp + 56).dpToPx()
+            maxWidth = when (prefs.iconSize) {
+                Constants.IconSize.LARGE -> 144.dpToPx()
+                Constants.IconSize.MEDIUM -> 128.dpToPx()
+                else -> 112.dpToPx()
+            }
             val labelScale = when (prefs.iconSize) {
                 Constants.IconSize.MEDIUM -> 1.15f
                 Constants.IconSize.LARGE -> 1.3f
@@ -583,7 +576,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun handleFolderTouch(view: View, folder: HomeFolder, event: MotionEvent): Boolean {
-        val touchSlop = ViewConfiguration.get(requireContext()).scaledTouchSlop
+        val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 folderDragView = view
@@ -593,10 +586,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 folderDragScrollAdjust = 0f
                 folderLongPressActive = false
                 folderDragging = false
-                folderDragTargetIndex = binding.folderRow.indexOfChild(view)
+                folderDragMoved = false
+                folderDragTargetIndex = (view.parent as? ViewGroup)?.indexOfChild(view) ?: -1
                 view.isPressed = true
                 val longPressRunnable = Runnable {
-                    if (folderDragView == view && view.isAttachedToWindow) {
+                    if (folderDragView == view && view.isAttachedToWindow && _binding != null) {
                         folderLongPressActive = true
                         // Stop the folder row (and home gestures) from stealing the drag
                         view.parent?.requestDisallowInterceptTouchEvent(true)
@@ -619,7 +613,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                     if (abs(dx) > touchSlop || abs(dy) > touchSlop)
                         cancelPendingFolderLongPress(view)
                 } else {
-                    if (!folderDragging && abs(dx) > touchSlop) folderDragging = true
+                    if (abs(dx) > touchSlop) folderDragMoved = true
+                    // With a single folder there is nothing to reorder:
+                    // dragging it is a harmless no-op (no translation, no menu)
+                    if (!folderDragging && folderDragMoved &&
+                        ((view.parent as? ViewGroup)?.childCount ?: 0) > 1
+                    ) folderDragging = true
                     if (folderDragging) updateFolderDrag(view, dx, event.rawX)
                 }
                 return true
@@ -630,10 +629,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 view.isPressed = false
                 when {
                     folderDragging -> finishFolderDrag(view, commit = true)
-                    folderLongPressActive -> {
+                    folderLongPressActive && !folderDragMoved -> {
                         resetFolderDragVisuals(view)
                         showFolderOptions(view, folder)
                     }
+
+                    folderLongPressActive -> resetFolderDragVisuals(view)
 
                     abs(event.rawX - folderDragStartRawX) <= touchSlop &&
                             abs(event.rawY - folderDragStartRawY) <= touchSlop ->
@@ -648,7 +649,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 view.isPressed = false
                 if (folderDragging || folderLongPressActive) {
                     resetFolderDragVisuals(view)
-                    populateFolders()
+                    // Removing the touch target mid-dispatch can crash
+                    // ViewGroup touch handling; rebuild after dispatch ends
+                    view.post { if (_binding != null && isAdded) populateFolders() }
                 }
                 clearFolderDragState()
                 return true
@@ -660,6 +663,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private fun updateFolderDrag(view: View, dx: Float, rawX: Float) {
         val row = binding.folderRow
         val scroll = binding.folderScroll
+        if (row.childCount <= 1 || view.parent !== row) return
 
         // Auto-scroll the row when dragging against either edge
         val edgePx = 48.dpToPx()
@@ -676,8 +680,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             folderDragScrollAdjust += amount
         }
 
-        val translationX = (dx + folderDragScrollAdjust)
-            .coerceIn(-view.left.toFloat(), (row.width - view.right).toFloat())
+        // Guard the clamp: coerceIn throws if min > max, which can happen
+        // if the row has not been laid out at full width yet
+        val minTranslationX = -view.left.toFloat()
+        val maxTranslationX = (row.width - view.right).toFloat()
+        val translationX = if (minTranslationX <= maxTranslationX)
+            (dx + folderDragScrollAdjust).coerceIn(minTranslationX, maxTranslationX)
+        else 0f
         view.translationX = translationX
 
         // Insertion index = how many sibling centers the dragged center has passed
@@ -688,7 +697,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             if (child == view) continue
             if (draggedCenterX > child.left + child.width / 2f) targetIndex++
         }
-        folderDragTargetIndex = targetIndex
+        folderDragTargetIndex = targetIndex.coerceIn(0, row.childCount - 1)
 
         // Shift siblings aside to show where the folder will land
         val fromIndex = row.indexOfChild(view)
@@ -721,8 +730,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 prefs.saveHomeFolders(folders)
             }
         }
-        // Rebuild the row so order and translations are clean
-        populateFolders()
+        // Rebuild the row so order and translations are clean.
+        // Deferred: removing the touch target during ACTION_UP dispatch
+        // can crash ViewGroup touch handling on the next event.
+        view.post { if (_binding != null && isAdded) populateFolders() }
     }
 
     private fun resetFolderDragVisuals(view: View) {
@@ -744,6 +755,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         folderDragFolder = null
         folderLongPressActive = false
         folderDragging = false
+        folderDragMoved = false
         folderDragTargetIndex = -1
         folderDragScrollAdjust = 0f
     }
@@ -754,12 +766,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         view.isPressed = false
         if (folderDragging || folderLongPressActive) {
             resetFolderDragVisuals(view)
-            if (_binding != null) populateFolders()
+            if (_binding != null && isAdded) populateFolders()
         }
         clearFolderDragState()
     }
 
     private fun showFolderOverlay(folder: HomeFolder) {
+        if (_binding == null || !isAdded) return
         binding.folderOverlayTitle.text = folder.name
         binding.folderAppList.removeAllViews()
         val availableApps = folder.apps.filter { isFolderAppAvailable(it) }
@@ -824,6 +837,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun showFolderOptions(anchor: View, folder: HomeFolder) {
+        if (!isAdded || !anchor.isAttachedToWindow) return
         anchor.showPopupMenu(R.menu.folder_options) { item ->
             when (item.itemId) {
                 R.id.folderRename -> renameFolder(folder)

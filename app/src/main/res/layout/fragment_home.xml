@@ -194,19 +194,6 @@
         android:visibility="gone"
         tools:visibility="visible" />
 
-    <!-- Set default launcher -->
-    <TextView
-        android:id="@+id/setDefaultLauncher"
-        style="@style/TextMedium"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginHorizontal="20dp"
-        android:layout_marginBottom="132dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="@string/set_as_default_launcher_u"
-        android:visibility="gone" />
 
     <!-- Bottom bar: folders row above call (left) and messages (right) -->
     <LinearLayout
